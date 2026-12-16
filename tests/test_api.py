@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import base64
+
+from conftest import encode_files, make_skill_md
+
+
+def publish(client, name="pdf-redlines", version="1.0.0", files=None, tenant="local"):
+    files = files if files is not None else {"SKILL.md": make_skill_md(name)}
+    return client.post(
+        f"/v1/skills/{tenant}/{name}/versions",
+        json={"version": version, "files": encode_files(files)},
+    )
+
+
+def test_health(client) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "version": "0.1.0", "db": "ok"}
+
+
+def test_publish_statuses_and_error_envelope(client) -> None:
+    first = publish(client)
+    assert first.status_code == 201
+    manifest = first.json()
+    assert manifest["id"] == "local/pdf-redlines"
+    assert manifest["digest"].startswith("sha256:")
+
+    again = publish(client)
+    assert again.status_code == 200
+    assert again.json()["digest"] == manifest["digest"]
+
+    conflict = publish(client, files={"SKILL.md": make_skill_md("pdf-redlines", body="# Changed\n")})
+    assert conflict.status_code == 409
+    body = conflict.json()
+    assert body["error"]["code"] == "version_exists"
+    assert body["error"]["details"]["version"] == "1.0.0"
+
+    bad_skill = publish(client, files={"SKILL.md": b"no frontmatter"})
+    assert bad_skill.status_code == 422
+    assert bad_skill.json()["error"]["code"] == "invalid_skill"
+
+    bad_b64 = client.post(
+        "/v1/skills/local/x/versions",
+        json={"version": "1.0.0", "files": [{"path": "SKILL.md", "content_base64": "!!!not-base64"}]},
+    )
+    assert bad_b64.status_code == 422
+    assert bad_b64.json()["error"]["code"] == "invalid_request"
+
+    extra = client.post(
+        "/v1/skills/local/x/versions",
+        json={"version": "1.0.0", "files": [], "unexpected": True},
+    )
+    assert extra.status_code == 422
+    assert extra.json()["error"]["code"] == "invalid_request"
+    assert extra.json()["error"]["details"]["errors"]
+
+    malformed = client.post(
+        "/v1/resolve", content=b"{bad json", headers={"Content-Type": "application/json"}
+    )
+    assert malformed.status_code == 400
+    assert malformed.json()["error"]["code"] == "invalid_request"
+
+
+def test_browse_show_and_envelope_404(client) -> None:
+    publish(client)
+    listing = client.get("/v1/skills")
+    assert listing.status_code == 200
+    assert listing.json()["skills"][0]["id"] == "local/pdf-redlines"
+    assert client.get("/v1/skills", params={"q": "zzz"}).json()["skills"] == []
+
+    summary = client.get("/v1/skills/local/pdf-redlines")
+    assert summary.status_code == 200
+    assert summary.json()["channels"] == {"latest": "1.0.0"}
+
+    manifest = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0")
+    assert manifest.status_code == 200
+    assert manifest.json()["frontmatter"]["name"] == "pdf-redlines"
+
+    missing = client.get("/v1/skills/local/nope")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "skill_not_found"
+
+    missing_version = client.get("/v1/skills/local/pdf-redlines/versions/9.9.9")
+    assert missing_version.status_code == 404
+    assert missing_version.json()["error"]["code"] == "version_not_found"
+
+    unknown_route = client.get("/nope")
+    assert unknown_route.status_code == 404
+    assert unknown_route.json()["error"]["code"] == "not_found"
+
+
+def test_body_and_files_endpoints(client) -> None:
+    files = {
+        "SKILL.md": make_skill_md("pdf-redlines"),
+        "references/checklist.md": b"# Checklist\n",
+        "scripts/blob.bin": b"\x00\x01\x02",
+    }
+    publish(client, files=files)
+    manifest = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0").json()
+    skill_entry = next(f for f in manifest["files"] if f["path"] == "SKILL.md")
+
+    body = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/body")
+    assert body.status_code == 200
+    assert body.content == files["SKILL.md"]
+    assert body.headers["content-type"].startswith("text/markdown")
+    assert body.headers["etag"] == f'"{skill_entry["sha256"]}"'
+    assert body.headers["x-lyrebird-version"] == "1.0.0"
+    assert body.headers["x-lyrebird-digest"] == manifest["digest"]
+    assert body.headers["x-lyrebird-yanked"] == "false"
+
+    ref = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/files/references/checklist.md")
+    assert ref.status_code == 200
+    assert ref.content == b"# Checklist\n"
+
+    blob = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/files/scripts/blob.bin")
+    assert blob.status_code == 200
+    assert blob.content == b"\x00\x01\x02"
+    assert blob.headers["content-type"].startswith("application/octet-stream")
+
+    missing = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/files/nope.txt")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "file_not_found"
+
+
+def test_yank_channel_and_bundle_endpoints(client) -> None:
+    publish(client)
+    publish(client, version="1.0.1")
+    yank = client.post("/v1/skills/local/pdf-redlines/versions/1.0.1/yank")
+    assert yank.status_code == 200
+    assert yank.json()["yanked"] is True
+    assert client.get("/v1/skills/local/pdf-redlines").json()["latest"] == "1.0.0"
+    body = client.get("/v1/skills/local/pdf-redlines/versions/1.0.1/body")
+    assert body.status_code == 200
+    assert body.headers["x-lyrebird-yanked"] == "true"
+
+    unyank = client.post("/v1/skills/local/pdf-redlines/versions/1.0.1/unyank")
+    assert unyank.json()["yanked"] is False
+
+    put = client.put("/v1/skills/local/pdf-redlines/channels/stable", json={"version": "1.0.0"})
+    assert put.status_code == 200
+    assert put.json()["channel"] == "stable"
+    reserved = client.put("/v1/skills/local/pdf-redlines/channels/latest", json={"version": "1.0.0"})
+    assert reserved.status_code == 422
+    assert reserved.json()["error"]["code"] == "invalid_channel"
+
+    created = client.post("/v1/bundles/local/flock-default")
+    assert created.status_code == 201
+    assert created.json()["pins"] == []
+    duplicate = client.post("/v1/bundles/local/flock-default")
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "bundle_exists"
+
+    pinned = client.put(
+        "/v1/bundles/local/flock-default/pins/pdf-redlines", json={"version": "stable"}
+    )
+    assert pinned.status_code == 200
+    assert pinned.json()["revision"] == 1
+    assert pinned.json()["pins"][0]["version"] == "1.0.0"
+
+    assert client.get("/v1/bundles/local/flock-default").status_code == 200
+    bundles = client.get("/v1/bundles").json()["bundles"]
+    assert [b["name"] for b in bundles] == ["flock-default"]
+
+    removed = client.delete("/v1/bundles/local/flock-default/pins/pdf-redlines")
+    assert removed.status_code == 200
+    assert removed.json()["pins"] == []
+    assert client.delete("/v1/skills/local/pdf-redlines/channels/stable").json() == {"removed": "stable"}
+
+
+def test_resolve_etag_and_errors(client) -> None:
+    publish(client)
+    first = client.post("/v1/resolve", json={})
+    assert first.status_code == 200
+    payload = first.json()
+    assert first.headers["etag"] == f'"{payload["etag"]}"'
+    assert payload["skills"][0]["id"] == "local/pdf-redlines"
+    assert payload["bundle"] is None
+
+    not_modified = client.post(
+        "/v1/resolve", json={}, headers={"If-None-Match": first.headers["etag"]}
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.content == b""
+    unquoted = client.post(
+        "/v1/resolve", json={}, headers={"If-None-Match": payload["etag"]}
+    )
+    assert unquoted.status_code == 304
+
+    both = client.post("/v1/resolve", json={"bundle": "b", "selectors": ["local/pdf-redlines"]})
+    assert both.status_code == 422
+    assert both.json()["error"]["code"] == "invalid_request"
+
+    missing = client.post("/v1/resolve", json={"selectors": ["local/nope"]})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "skill_not_found"
+
+    bad = client.post("/v1/resolve", json={"selectors": ["nope"]})
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "invalid_selector"
+
+
+def test_openapi_available(client) -> None:
+    spec = client.get("/openapi.json")
+    assert spec.status_code == 200
+    paths = spec.json()["paths"]
+    assert "/v1/resolve" in paths
+    assert "/v1/skills/{tenant}/{name}/versions" in paths
