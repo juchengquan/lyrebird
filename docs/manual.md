@@ -378,6 +378,18 @@ uv run pytest -q
 - Tests never touch the real launchd agent or the real `~/.claude/skills`;
   MCP tests drive `lyre mcp` through the official SDK stdio client against a
   temporary daemon.
+- Cross-framework asset smoke (optional; needs Kingfisher's venv with
+  deepagents installed):
+  ```bash
+  uv run python scripts/cross_framework_smoke.py --bundle dev-skills
+  uv run python scripts/cross_framework_smoke.py --all
+  ```
+  It fetches the bundle/skill archive(s) over the HTTP API (no MCP, no CLI),
+  extracts them, checks every `SKILL.md` exists, and runs Kingfisher's
+  deepagents-backed skill registry over the extracted directory, requiring the
+  offered names, paths and descriptions to match the resolved index. Use
+  `--into DIR` to keep the extracted tree and `--kingfisher-python PATH` (or
+  `KINGFISHER_PYTHON`) if Kingfisher lives elsewhere.
 
 ---
 
