@@ -209,3 +209,40 @@ def test_pull_digest_mismatch_fails(live_server, data_dir: Path, tmp_path: Path,
     err = capsys.readouterr().err
     assert "digest_mismatch" in err
     assert not (target / "alpha" / "SKILL.md").exists()
+
+
+def test_cli_pull_selectors(live_server, tmp_path: Path, capsys) -> None:
+    url = live_server
+    alpha = write_skill(tmp_path / "src", "alpha")
+    beta = write_skill(tmp_path / "src", "beta")
+    assert run(url, "publish", str(alpha), "--version", "1.0.0") == 0
+    assert run(url, "publish", str(beta), "--version", "0.9.0") == 0
+    capsys.readouterr()
+
+    target = tmp_path / "selected"
+    assert (
+        run(
+            url,
+            "pull",
+            "--selector",
+            "local/alpha@1.0.0",
+            "--selector",
+            "local/beta@0.9.0",
+            "--into",
+            str(target),
+        )
+        == 0
+    )
+    assert "pulled 2 skills, 2 files" in capsys.readouterr().out
+    lock = json.loads((target / ".lyrebird.lock.json").read_text())
+    assert lock["mode"] == "selectors"
+    assert lock["bundle"] is None
+    assert [pin["id"] for pin in lock["pins"]] == ["local/alpha", "local/beta"]
+    assert lock["files"] == ["alpha/SKILL.md", "beta/SKILL.md"]
+    assert (target / "alpha" / "SKILL.md").read_bytes() == (alpha / "SKILL.md").read_bytes()
+    assert (target / "beta" / "SKILL.md").read_bytes() == (beta / "SKILL.md").read_bytes()
+
+    assert run(url, "pull", "--selector", "local/alpha@1.0.0", "--all", "--into", str(target)) == 1
+    assert "not several" in capsys.readouterr().err
+    assert run(url, "pull", "--into", str(target)) == 1
+    assert "--selector" in capsys.readouterr().err

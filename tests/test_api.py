@@ -211,3 +211,178 @@ def test_openapi_available(client) -> None:
     paths = spec.json()["paths"]
     assert "/v1/resolve" in paths
     assert "/v1/skills/{tenant}/{name}/versions" in paths
+
+
+def test_resolve_asset_urls_prompt_and_cache(client) -> None:
+    publish(client)
+    response = client.post("/v1/resolve", json={})
+    payload = response.json()
+    assert response.headers["cache-control"] == "no-cache"
+    assert payload["base_url"] == "http://testserver"
+    entry = payload["skills"][0]
+    assert entry["archive_url"] == "/v1/skills/local/pdf-redlines/versions/1.0.0/archive"
+    etag = response.headers["etag"]
+
+    prompt = client.post("/v1/resolve?format=prompt", json={})
+    assert prompt.status_code == 200
+    assert prompt.headers["content-type"].startswith("text/markdown")
+    assert prompt.headers["etag"] == etag
+    assert prompt.headers["cache-control"] == "no-cache"
+    assert prompt.text == (
+        "## Available skills\n\n"
+        "- pdf-redlines (local/pdf-redlines@1.0.0) — "
+        "Handle pdf-redlines tasks. Use when the user asks about pdf-redlines.\n"
+    )
+    not_modified = client.post(
+        "/v1/resolve?format=prompt", json={}, headers={"If-None-Match": etag}
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.content == b""
+
+    empty = client.post("/v1/resolve?format=prompt", json={"tenant": "empty"})
+    assert empty.status_code == 200
+    assert empty.text == "## Available skills\n\n(none)\n"
+
+    bad = client.post("/v1/resolve?format=yaml", json={})
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "invalid_request"
+
+
+def test_asset_cache_headers_and_304(client) -> None:
+    files = {
+        "SKILL.md": make_skill_md("pdf-redlines"),
+        "references/checklist.md": b"# Checklist\n",
+    }
+    publish(client, files=files)
+    manifest = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0").json()
+    skill_sha = next(f["sha256"] for f in manifest["files"] if f["path"] == "SKILL.md")
+    ref_sha = next(f["sha256"] for f in manifest["files"] if f["path"] == "references/checklist.md")
+
+    body = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/body")
+    assert body.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert body.headers["etag"] == f'"{skill_sha}"'
+    body_304 = client.get(
+        "/v1/skills/local/pdf-redlines/versions/1.0.0/body",
+        headers={"If-None-Match": f'"{skill_sha}"'},
+    )
+    assert body_304.status_code == 304
+    assert body_304.content == b""
+
+    ref = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/files/references/checklist.md")
+    assert ref.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert ref.headers["etag"] == f'"{ref_sha}"'
+    ref_304 = client.get(
+        "/v1/skills/local/pdf-redlines/versions/1.0.0/files/references/checklist.md",
+        headers={"If-None-Match": ref.headers["etag"]},
+    )
+    assert ref_304.status_code == 304
+    assert ref_304.content == b""
+
+    assert client.get("/v1/skills").headers["cache-control"] == "no-cache"
+    assert client.get("/v1/skills/local/pdf-redlines").headers["cache-control"] == "no-cache"
+
+
+def test_skill_archive_endpoint(client) -> None:
+    import io
+    import tarfile
+    import zipfile
+
+    files = {
+        "SKILL.md": make_skill_md("pdf-redlines"),
+        "references/checklist.md": b"# Checklist\n",
+        "scripts/blob.bin": b"\x00\x01\x02",
+    }
+    publish(client, files=files)
+    manifest = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0").json()
+
+    tar_response = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/archive")
+    assert tar_response.status_code == 200
+    assert tar_response.headers["content-type"] == "application/gzip"
+    assert tar_response.headers["etag"] == f'"{manifest["digest"]}"'
+    assert tar_response.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert (
+        tar_response.headers["content-disposition"]
+        == 'attachment; filename="local-pdf-redlines-1.0.0.tar.gz"'
+    )
+    with tarfile.open(fileobj=io.BytesIO(tar_response.content), mode="r:gz") as tar:
+        tar_files: dict[str, bytes] = {}
+        for member in tar.getmembers():
+            handle = tar.extractfile(member)
+            assert handle is not None
+            tar_files[member.name] = handle.read()
+    assert tar_files == {
+        "pdf-redlines/SKILL.md": files["SKILL.md"],
+        "pdf-redlines/references/checklist.md": b"# Checklist\n",
+        "pdf-redlines/scripts/blob.bin": b"\x00\x01\x02",
+    }
+    assert (
+        client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/archive").content
+        == tar_response.content
+    )
+    not_modified = client.get(
+        "/v1/skills/local/pdf-redlines/versions/1.0.0/archive",
+        headers={"If-None-Match": tar_response.headers["etag"]},
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.content == b""
+
+    zip_response = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/archive?format=zip")
+    assert zip_response.status_code == 200
+    assert zip_response.headers["content-type"] == "application/zip"
+    assert (
+        zip_response.headers["content-disposition"]
+        == 'attachment; filename="local-pdf-redlines-1.0.0.zip"'
+    )
+    with zipfile.ZipFile(io.BytesIO(zip_response.content)) as archive:
+        zip_files = {name: archive.read(name) for name in archive.namelist()}
+    assert zip_files == tar_files
+
+    bad = client.get("/v1/skills/local/pdf-redlines/versions/1.0.0/archive?format=rar")
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "invalid_request"
+    missing = client.get("/v1/skills/local/pdf-redlines/versions/9.9.9/archive")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "version_not_found"
+
+
+def test_bundle_archive_endpoint(client) -> None:
+    import io
+    import json
+    import tarfile
+
+    publish(client, name="alpha")
+    publish(client, name="beta", version="0.9.0")
+    client.post("/v1/bundles/local/dev")
+    client.put("/v1/bundles/local/dev/pins/alpha", json={"version": "latest"})
+    client.put("/v1/bundles/local/dev/pins/beta", json={"version": "0.9.0"})
+    resolved = client.post("/v1/resolve", json={"bundle": "dev"})
+
+    archive = client.get("/v1/bundles/local/dev/archive")
+    assert archive.status_code == 200
+    assert archive.headers["content-type"] == "application/gzip"
+    assert archive.headers["cache-control"] == "no-cache"
+    assert archive.headers["etag"] == resolved.headers["etag"]
+    assert archive.headers["x-lyrebird-bundle-revision"] == "2"
+    assert archive.headers["content-disposition"] == 'attachment; filename="local-dev-r2.tar.gz"'
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as tar:
+        entries: dict[str, bytes] = {}
+        for member in tar.getmembers():
+            handle = tar.extractfile(member)
+            assert handle is not None
+            entries[member.name] = handle.read()
+    assert set(entries) == {"alpha/SKILL.md", "beta/SKILL.md", ".lyrebird.lock.json"}
+    lock = json.loads(entries[".lyrebird.lock.json"])
+    assert lock["mode"] == "bundle"
+    assert lock["bundle"] == {"name": "dev", "revision": 2}
+    assert [pin["id"] for pin in lock["pins"]] == ["local/alpha", "local/beta"]
+    assert lock["files"] == ["alpha/SKILL.md", "beta/SKILL.md"]
+    not_modified = client.get(
+        "/v1/bundles/local/dev/archive", headers={"If-None-Match": archive.headers["etag"]}
+    )
+    assert not_modified.status_code == 304
+    zip_archive = client.get("/v1/bundles/local/dev/archive?format=zip")
+    assert zip_archive.status_code == 200
+    assert zip_archive.headers["content-type"] == "application/zip"
+    missing = client.get("/v1/bundles/local/missing/archive")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "bundle_not_found"

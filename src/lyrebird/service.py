@@ -206,6 +206,7 @@ class LyrebirdService:
             "description": frontmatter.get("description", ""),
             "body_url": f"/v1/skills/{tenant}/{name}/versions/{version}/body",
             "manifest_url": f"/v1/skills/{tenant}/{name}/versions/{version}",
+            "archive_url": f"/v1/skills/{tenant}/{name}/versions/{version}/archive",
         }
 
     def _summary(self, conn: sqlite3.Connection, tenant: str, name: str) -> dict[str, Any]:
@@ -362,7 +363,9 @@ class LyrebirdService:
         }
         return content, info
 
-    def get_file(self, tenant: str, name: str, version: str, path: str) -> bytes:
+    def get_file(
+        self, tenant: str, name: str, version: str, path: str
+    ) -> tuple[bytes, dict[str, Any]]:
         validate_tenant(tenant)
         try:
             validate_rel_path(path)
@@ -379,7 +382,83 @@ class LyrebirdService:
                 404,
                 {"path": path},
             )
-        return self.store.get_blob(entry["sha256"])
+        content = self.store.get_blob(entry["sha256"])
+        info = {
+            "file_sha": entry["sha256"],
+            "version": row["version"],
+            "digest": row["digest"],
+            "yanked": bool(row["yanked"]),
+        }
+        return content, info
+
+    def _manifest_files(self, row: sqlite3.Row) -> dict[str, bytes]:
+        manifest = self._manifest(row)
+        files: dict[str, bytes] = {}
+        for entry in manifest["files"]:
+            content = self.store.get_blob(entry["sha256"])
+            if sha256_hex(content) != entry["sha256"]:
+                raise LyrebirdError(
+                    "digest_mismatch",
+                    f"stored content for {manifest['id']}@{manifest['version']}:"
+                    f"{entry['path']} does not match its file digest",
+                    409,
+                )
+            files[f"{manifest['name']}/{entry['path']}"] = content
+        return files
+
+    def get_skill_archive(
+        self, tenant: str, name: str, version: str
+    ) -> tuple[dict[str, bytes], dict[str, Any]]:
+        validate_tenant(tenant)
+        with self.store.connect() as conn:
+            row = self._require_version(conn, tenant, name, version)
+        files = self._manifest_files(row)
+        info = {
+            "id": f"{row['tenant']}/{row['skill_name']}",
+            "version": row["version"],
+            "digest": row["digest"],
+            "yanked": bool(row["yanked"]),
+        }
+        return files, info
+
+    def get_bundle_archive(
+        self, tenant: str, bundle: str
+    ) -> tuple[dict[str, bytes], dict[str, Any]]:
+        validate_tenant(tenant)
+        resolved = self.resolve(tenant, bundle=bundle)
+        files: dict[str, bytes] = {}
+        pins: list[dict[str, Any]] = []
+        with self.store.connect() as conn:
+            for entry in resolved["skills"]:
+                row = self._version_row(conn, entry["tenant"], entry["name"], entry["version"])
+                if row is None:
+                    raise LyrebirdError(
+                        "version_not_found",
+                        f"{entry['id']}@{entry['version']} no longer exists",
+                        404,
+                    )
+                if row["digest"] != entry["digest"]:
+                    raise LyrebirdError(
+                        "digest_mismatch",
+                        f"digest for {entry['id']}@{entry['version']} does not match resolved pin",
+                        409,
+                    )
+                files.update(self._manifest_files(row))
+                pins.append(
+                    {"id": entry["id"], "version": entry["version"], "digest": entry["digest"]}
+                )
+        lock = {
+            "lockfile_version": 1,
+            "tenant": tenant,
+            "mode": "bundle",
+            "bundle": resolved["bundle"],
+            "pins": pins,
+            "files": sorted(files),
+        }
+        files[".lyrebird.lock.json"] = (
+            json.dumps(lock, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        ).encode("utf-8")
+        return files, {"bundle": resolved["bundle"], "etag": resolved["etag"]}
 
     def set_yanked(self, tenant: str, name: str, version: str, yanked: bool) -> dict[str, Any]:
         validate_tenant(tenant)

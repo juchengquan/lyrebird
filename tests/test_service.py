@@ -287,11 +287,16 @@ def test_body_and_files(service: LyrebirdService) -> None:
     assert body == files["SKILL.md"]
     assert info["digest"] == manifest["digest"]
     assert info["yanked"] is False
-    assert (
-        service.get_file("local", "pdf-redlines", "1.0.0", "references/checklist.md")
-        == b"# Checklist\n"
+    ref_content, ref_info = service.get_file(
+        "local", "pdf-redlines", "1.0.0", "references/checklist.md"
     )
-    assert service.get_file("local", "pdf-redlines", "1.0.0", "scripts/blob.bin") == b"\x00\x01\x02"
+    assert ref_content == b"# Checklist\n"
+    assert ref_info["file_sha"] == next(
+        f["sha256"] for f in manifest["files"] if f["path"] == "references/checklist.md"
+    )
+    blob_content, blob_info = service.get_file("local", "pdf-redlines", "1.0.0", "scripts/blob.bin")
+    assert blob_content == b"\x00\x01\x02"
+    assert blob_info["version"] == "1.0.0"
     expect_error("file_not_found", service.get_file, "local", "pdf-redlines", "1.0.0", "nope.txt")
     expect_error(
         "file_not_found", service.get_file, "local", "pdf-redlines", "1.0.0", "../SKILL.md"

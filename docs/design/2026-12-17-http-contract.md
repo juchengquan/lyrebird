@@ -86,23 +86,41 @@ Version manifest response:
 ### Browse / show
 
 - `GET /v1/skills?q=&tenant=local` → `200 {"skills": [SkillSummary]}` (q filters
-  case-insensitively over id/name/description).
+  case-insensitively over id/name/description). `Cache-Control: no-cache`.
 - `GET /v1/skills/{tenant}/{name}` → `200 SkillSummary`: `{id, tenant, name,
   description, channels: {"latest": "1.1.0", "stable": "1.0.1"}, latest: "1.1.0",
   versions: ["1.0.0", "1.0.1", "1.1.0"]}`. `latest` is null when every version
-  is yanked.
+  is yanked. `Cache-Control: no-cache`.
 - `GET /v1/skills/{tenant}/{name}/versions/{version}` → `200` version manifest.
   `{version}` must be an exact semver (not a channel).
 
 ### Content
 
+Versioned assets (`body`, `files`, skill `archive`) are immutable-cacheable:
+headers include `Cache-Control: private, max-age=31536000, immutable`, an
+`ETag`, and `If-None-Match` matching it returns `304` with an empty body.
+Yanked versions remain fetchable by exact version.
+
 - `GET /v1/skills/{tenant}/{name}/versions/{version}/body` → raw `SKILL.md` bytes
   (`text/markdown; charset=utf-8`). Headers: `ETag: "<file-sha>"`,
-  `X-Lyrebird-Version`, `X-Lyrebird-Digest`, `X-Lyrebird-Yanked: true|false`.
-  Yanked versions remain fetchable here.
+  `Cache-Control: private, max-age=31536000, immutable`, `X-Lyrebird-Version`,
+  `X-Lyrebird-Digest`, `X-Lyrebird-Yanked: true|false`.
 - `GET /v1/skills/{tenant}/{name}/versions/{version}/files/{path}` → raw file
   bytes (content-type from extension, fallback `application/octet-stream`).
-  Missing file → `404 file_not_found`; traversal → `404`/`422`.
+  Headers: `ETag: "<file-sha>"`, `Cache-Control: private, max-age=31536000,
+  immutable`, `X-Lyrebird-Version`, `X-Lyrebird-Digest`,
+  `X-Lyrebird-Yanked: true|false`. Missing file → `404 file_not_found`;
+  traversal → `404`/`422`.
+- `GET /v1/skills/{tenant}/{name}/versions/{version}/archive?format=tar.gz|zip`
+  → a deterministic archive of the skill directory. Default `format=tar.gz`;
+  anything else → `422 invalid_request`. Layout matches `lyre pull --into`:
+  `<skill-name>/SKILL.md` plus resources. Bytes are deterministic for the same
+  content: sorted entries, fixed mtime `0` (zip `1980-01-01 00:00:00`),
+  uid/gid `0`, mode `0644`, no archive name. Headers: `Content-Type`
+  `application/gzip` or `application/zip`, `Content-Disposition: attachment;
+  filename="<tenant>-<name>-<version>.<format>"`, `ETag: "<tree-digest>"`,
+  `Cache-Control: private, max-age=31536000, immutable`; `If-None-Match` →
+  `304`. Exact versions, including yanked ones, are fetchable.
 
 ### Yank / unyank
 
@@ -140,6 +158,15 @@ increasing `revision` (starts at `0` on create; every pin mutation bumps it).
   "sha256:ccc"}`). Unknown skill/version → `404`.
 - `DELETE /v1/bundles/{tenant}/{name}/pins/{skill_name}` → `200` bundle without
   that pin; absent pin → `404 pin_not_found`.
+- `GET /v1/bundles/{tenant}/{name}/archive?format=tar.gz|zip` → a deterministic
+  archive of the bundle's current revision: `<skill-name>/…` directories for
+  every pin plus `.lyrebird.lock.json` at the archive root (lockfile shape as
+  written by `lyre pull`: `lockfile_version`, `tenant`, `mode: "bundle"`,
+  `bundle: {name, revision}`, `pins`, `files`). Headers: `Content-Type`,
+  `Content-Disposition: attachment; filename="<tenant>-<name>-r<revision>.<format>"`,
+  `ETag` (same value resolve computes for the bundle), `Cache-Control: no-cache`,
+  `X-Lyrebird-Bundle-Revision`; `If-None-Match` → `304`. Missing bundle → `404
+  bundle_not_found`.
 
 ### Resolve
 
@@ -161,13 +188,17 @@ Exactly one of:
 Sending both `bundle` and `selectors` → `422 invalid_request`. `tenant` is
 optional and defaults to the configured default tenant (`local`).
 
-Response `200` (header `ETag: "<etag>"`, body carries the same value unquoted in `etag`):
+Query `?format=json` (default) or `?format=prompt`.
+
+Response `200` for `format=json` (header `ETag: "<etag>"`, `Cache-Control:
+no-cache`; body carries the etag unquoted):
 
 ```json
 {
   "tenant": "local",
   "bundle": {"name": "flock-default", "revision": 2},
   "etag": "<hex>",
+  "base_url": "http://127.0.0.1:8788",
   "skills": [
     {
       "id": "local/pdf-redlines",
@@ -178,17 +209,35 @@ Response `200` (header `ETag: "<etag>"`, body carries the same value unquoted in
       "yanked": false,
       "description": "Produce a redlined PDF review. Use when the user asks to mark up or review a PDF.",
       "body_url": "/v1/skills/local/pdf-redlines/versions/1.0.1/body",
-      "manifest_url": "/v1/skills/local/pdf-redlines/versions/1.0.1"
+      "manifest_url": "/v1/skills/local/pdf-redlines/versions/1.0.1",
+      "archive_url": "/v1/skills/local/pdf-redlines/versions/1.0.1/archive"
     }
   ]
 }
 ```
 
+`base_url` is derived from the request URL (scheme/host/port, no trailing
+slash); all `*_url` fields stay relative so paths remain stable behind a proxy.
 `bundle` is `null` when resolving all/selectors. `If-None-Match` matching the
-ETag → `304` with empty body. Unknown skill/version in a selector → `404
-skill_not_found` / `version_not_found`; `#digest` mismatch → `409
-digest_mismatch`. A selector that names an exact yanked version resolves to it
-with `yanked: true`; channel/`latest` selectors skip yanked versions.
+ETag → `304` with empty body.
+
+`format=prompt` returns the same resolved result as `text/markdown;
+charset=utf-8` with the same `ETag` and `Cache-Control: no-cache`:
+
+```
+## Available skills
+
+- pdf-redlines (local/pdf-redlines@1.0.1) — Produce a redlined PDF review. Use when the user asks to mark up or review a PDF.
+```
+
+(One line per resolved skill: `- <name> (<id>@<version>) — <description>`, with
+description whitespace collapsed. No skills → `## Available skills` then
+`(none)`.) An unknown `format` → `422 invalid_request`.
+
+Unknown skill/version in a selector → `404 skill_not_found` /
+`version_not_found`; `#digest` mismatch → `409 digest_mismatch`. A selector
+that names an exact yanked version resolves to it with `yanked: true`;
+channel/`latest` selectors skip yanked versions.
 
 ## Error codes
 
@@ -218,7 +267,9 @@ with `yanked: true`; channel/`latest` selectors skip yanked versions.
 | `lyre bundle create|show|list` | `POST`/`GET /v1/bundles/…` |
 | `lyre bundle add|remove <bundle> <skill[@ver]>` | `PUT`/`DELETE /v1/bundles/{tenant}/{bundle}/pins/{skill}` |
 | `lyre resolve <bundle|--all|selectors…>` | `POST /v1/resolve` |
-| `lyre pull <bundle|--all> --into <dir>` | `POST /v1/resolve` + `GET` manifest/body/files per pin |
+| `lyre pull <bundle|--all|--selector S…> --into <dir>` | `POST /v1/resolve` + `GET` manifest/body/files per pin |
+| archive fetch (curl / any HTTP client) | `GET /v1/skills/{t}/{n}/versions/{v}/archive`, `GET /v1/bundles/{t}/{b}/archive` |
+| prompt catalogue (curl / any HTTP client) | `POST /v1/resolve?format=prompt` |
 | `lyre service status` | `GET /health` |
 
 ## MCP (`lyre mcp`, M1) → HTTP mapping

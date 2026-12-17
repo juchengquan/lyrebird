@@ -178,9 +178,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_resolve.add_argument("--tenant", default=None)
 
     # pull
-    p_pull = sub.add_parser("pull", help="render a bundle into a directory with a lockfile")
+    p_pull = sub.add_parser("pull", help="render skills into a directory with a lockfile")
     p_pull.add_argument("bundle", nargs="?", default=None)
     p_pull.add_argument("--all", action="store_true")
+    p_pull.add_argument(
+        "--selector",
+        action="append",
+        dest="selectors",
+        default=None,
+        help="skill selector to pull (repeatable)",
+    )
     p_pull.add_argument("--into", required=True)
     p_pull.add_argument("--force", action="store_true")
     p_pull.add_argument("--tenant", default=None)
@@ -335,15 +342,21 @@ def _dispatch(args: argparse.Namespace, client: Client, base_url: str, tenant: s
         return 0
 
     if command == "pull":
-        if args.bundle is not None and args.all:
-            raise LyrebirdError("invalid_request", "pass a bundle or --all, not both", 422)
-        if args.bundle is None and not args.all:
-            raise LyrebirdError("invalid_request", "pass a bundle name or --all", 422)
+        modes = sum([args.bundle is not None, bool(args.all), args.selectors is not None])
+        if modes > 1:
+            raise LyrebirdError(
+                "invalid_request",
+                "pass a bundle, --all, or --selector — not several",
+                422,
+            )
+        if modes == 0:
+            raise LyrebirdError("invalid_request", "pass a bundle name, --all, or --selector", 422)
         result = pull(
             client,
             tenant=tenant,
             bundle=args.bundle,
             target=Path(args.into),
+            selectors=args.selectors,
             force=args.force,
         )
         print(

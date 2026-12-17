@@ -39,9 +39,17 @@ def pull(
     tenant: str,
     bundle: str | None,
     target: Path,
+    selectors: list[str] | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    resolved = client.resolve(tenant, bundle=bundle)
+    if bundle is not None and selectors is not None:
+        raise LyrebirdError("invalid_request", "pass a bundle or selectors, not both", status=422)
+    if bundle is not None:
+        resolved = client.resolve(tenant, bundle=bundle)
+    elif selectors is not None:
+        resolved = client.resolve(tenant, selectors=selectors)
+    else:
+        resolved = client.resolve(tenant)
     target = Path(target).expanduser()
     target.mkdir(parents=True, exist_ok=True)
     target_root = target.resolve()
@@ -155,10 +163,16 @@ def pull(
         temp.write_bytes(new_files[rel])
         temp.replace(dest)
 
+    if bundle is not None:
+        mode = "bundle"
+    elif selectors is not None:
+        mode = "selectors"
+    else:
+        mode = "all"
     lock = {
         "lockfile_version": 1,
         "tenant": resolved["tenant"],
-        "mode": "bundle" if bundle is not None else "all",
+        "mode": mode,
         "bundle": resolved.get("bundle"),
         "pins": pins,
         "files": sorted(new_files),

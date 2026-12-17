@@ -71,7 +71,7 @@ All commands except `serve`/`mcp`/`service` talk to the daemon over HTTP.
 | `lyre bundle create <name>` / `list` / `show <name>` | named sets of exact pins |
 | `lyre bundle add <bundle> <skill[@version\|@channel]>` / `remove <bundle> <skill>` | add/replace or remove a pin (bumps bundle revision) |
 | `lyre resolve --all` / `--bundle <name>` / `<selectors…>` | return the resolved index (concrete versions + digests) |
-| `lyre pull <bundle\|--all> --into <dir> [--force]` | render resolved skills into a directory with `.lyrebird.lock.json` |
+| `lyre pull <bundle\|--all\|--selector S…> --into <dir> [--force]` | render resolved skills into a directory with `.lyrebird.lock.json` (`--selector` repeatable; lockfile `mode: selectors`) |
 | `lyre mcp` | stdio MCP server (spawned by an MCP host) |
 | `lyre service install\|uninstall\|status` | manage the launchd agent `local.lyrebird` |
 
@@ -91,10 +91,14 @@ stay fetchable.
 
 ### Pulling into a directory
 
-`lyre pull` resolves the bundle (or all current skills), fetches each version,
-checks per-file and tree digests, and writes `<into>/<skill-name>/…` plus
-`<into>/.lyrebird.lock.json` recording the bundle revision, pins and every file
-it wrote.
+`lyre pull` resolves the bundle, the selected skills (`--selector`), or all
+current skills, fetches each version, checks per-file and tree digests, and
+writes `<into>/<skill-name>/…` plus `<into>/.lyrebird.lock.json` recording the
+mode/bundle revision, pins and every file it wrote.
+
+```bash
+uv run lyre pull --selector local/pdf@1.0.0 --selector local/code-review@stable --into ./skills
+```
 
 - Re-pull updates files and prunes only files listed in the previous lockfile
   (empty directories are cleaned).
@@ -129,7 +133,33 @@ then `GET …/versions/{version}/body` for the engaged skill. Full contract:
 [`docs/design/2026-12-17-http-contract.md`](docs/design/2026-12-17-http-contract.md).
 
 **Filesystem** — hosts that read `SKILL.md` directories natively use
-`lyre pull --into <dir>`.
+`lyre pull --into <dir>`, or fetch a deterministic archive directly:
+
+```bash
+curl -fsS http://127.0.0.1:8788/v1/skills/local/pdf/versions/1.0.0/archive | tar -xz -C ./skills
+curl -fsS "http://127.0.0.1:8788/v1/bundles/local/dev-skills/archive?format=zip" -o dev-skills.zip
+```
+
+**Asset URLs (API-first, no MCP)** — every skill is fetchable as raw assets:
+
+```bash
+# index as JSON (relative body_url / manifest_url / archive_url + base_url)
+curl -s -X POST http://127.0.0.1:8788/v1/resolve -H 'content-type: application/json' -d '{}'
+# index as a ready-to-inject prompt block
+curl -s -X POST 'http://127.0.0.1:8788/v1/resolve?format=prompt' -H 'content-type: application/json' -d '{}'
+# raw SKILL.md and resource files
+curl -s http://127.0.0.1:8788/v1/skills/local/pdf/versions/1.0.0/body
+curl -s http://127.0.0.1:8788/v1/skills/local/pdf/versions/1.0.0/files/references/checklist.md
+```
+
+- Skill archive: `GET /v1/skills/{tenant}/{name}/versions/{version}/archive?format=tar.gz|zip`
+  (layout `<skill-name>/…`, deterministic).
+- Bundle archive: `GET /v1/bundles/{tenant}/{name}/archive?format=tar.gz|zip`
+  (skill directories + `.lyrebird.lock.json` at root, current bundle revision).
+- Versioned assets (`body`, `files`, skill archive) carry
+  `Cache-Control: private, max-age=31536000, immutable` + `ETag` and support
+  `If-None-Match` → `304`; mutable responses (`resolve`, list, summary, bundle
+  archive) use `Cache-Control: no-cache`.
 
 ## Always-on daemon (macOS launchd)
 
@@ -154,8 +184,8 @@ uv run pytest
 - Python floor is `>=3.12` (code stays 3.12-compatible); local dev uses 3.14 via
   `.python-version`.
 - Layout: `src/lyrebird/` (`api.py`, `service.py`, `store.py`, `skillmd.py`,
-  `digest.py`, `semver.py`, `client.py`, `pull.py`, `mcp_server.py`,
-  `launchd.py`, `cli.py`); tests in `tests/`.
+  `digest.py`, `semver.py`, `archive.py`, `render.py`, `client.py`, `pull.py`,
+  `mcp_server.py`, `launchd.py`, `cli.py`); tests in `tests/`.
 - Dependencies: FastAPI, uvicorn, pydantic v2, PyYAML, `mcp>=2.3,<3` (official
   SDK `MCPServer`), plus stdlib `sqlite3`/`tomllib`.
 - Known name note: PyPI/npm `lyrebird`, `lyre`, `lyrebird-cli` are taken;

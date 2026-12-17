@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
+from .archive import ARCHIVE_FORMATS, build_archive
 from .config import Config, load_config
 from .errors import LyrebirdError
 from .models import (
@@ -22,7 +23,11 @@ from .models import (
     PublishRequest,
     ResolveRequest,
 )
+from .render import render_prompt_catalogue
 from .service import LyrebirdService
+
+REVALIDATE_CACHE = "no-cache"
+IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 
 
 def _etag_matches(header_value: str | None, etag: str) -> bool:
@@ -130,13 +135,16 @@ def create_app(
 
     @app.get("/v1/skills")
     def list_skills(
+        response: Response,
         q: str | None = None,
         tenant: str | None = None,
     ) -> dict[str, Any]:
+        response.headers["Cache-Control"] = REVALIDATE_CACHE
         return service.list_skills(tenant or service.default_tenant, q=q)
 
     @app.get("/v1/skills/{tenant}/{name}")
-    def show_skill(tenant: str, name: str) -> dict[str, Any]:
+    def show_skill(tenant: str, name: str, response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = REVALIDATE_CACHE
         return service.get_skill_summary(tenant, name)
 
     @app.get("/v1/skills/{tenant}/{name}/versions/{version}")
@@ -145,25 +153,61 @@ def create_app(
 
     # ---------------------------------------------------------------- content
 
+    def _version_asset_headers(info: dict[str, Any]) -> dict[str, str]:
+        return {
+            "ETag": f'"{info["file_sha"]}"',
+            "Cache-Control": IMMUTABLE_CACHE,
+            "X-Lyrebird-Version": info["version"],
+            "X-Lyrebird-Digest": info["digest"],
+            "X-Lyrebird-Yanked": "true" if info["yanked"] else "false",
+        }
+
     @app.get("/v1/skills/{tenant}/{name}/versions/{version}/body")
-    def get_body(tenant: str, name: str, version: str) -> Response:
+    def get_body(tenant: str, name: str, version: str, request: Request) -> Response:
         content, info = service.get_body(tenant, name, version)
+        headers = _version_asset_headers(info)
+        if _etag_matches(request.headers.get("if-none-match"), info["file_sha"]):
+            return Response(status_code=304, headers=headers)
         return Response(
             content=content,
             media_type="text/markdown; charset=utf-8",
-            headers={
-                "ETag": f'"{info["file_sha"]}"',
-                "X-Lyrebird-Version": info["version"],
-                "X-Lyrebird-Digest": info["digest"],
-                "X-Lyrebird-Yanked": "true" if info["yanked"] else "false",
-            },
+            headers=headers,
         )
 
     @app.get("/v1/skills/{tenant}/{name}/versions/{version}/files/{path:path}")
-    def get_file(tenant: str, name: str, version: str, path: str) -> Response:
-        content = service.get_file(tenant, name, version, path)
+    def get_file(tenant: str, name: str, version: str, path: str, request: Request) -> Response:
+        content, info = service.get_file(tenant, name, version, path)
+        headers = _version_asset_headers(info)
+        if _etag_matches(request.headers.get("if-none-match"), info["file_sha"]):
+            return Response(status_code=304, headers=headers)
         media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
-        return Response(content=content, media_type=media_type)
+        return Response(content=content, media_type=media_type, headers=headers)
+
+    @app.get("/v1/skills/{tenant}/{name}/versions/{version}/archive")
+    def skill_archive(
+        tenant: str,
+        name: str,
+        version: str,
+        request: Request,
+        format: str = "tar.gz",
+    ) -> Response:
+        if format not in ARCHIVE_FORMATS:
+            raise LyrebirdError(
+                "invalid_request",
+                f"unsupported archive format {format!r}; use tar.gz or zip",
+                422,
+            )
+        files, info = service.get_skill_archive(tenant, name, version)
+        archive_bytes, media_type = build_archive(files, format)
+        etag = info["digest"]
+        headers = {
+            "ETag": f'"{etag}"',
+            "Cache-Control": IMMUTABLE_CACHE,
+            "Content-Disposition": (f'attachment; filename="{tenant}-{name}-{version}.{format}"'),
+        }
+        if _etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers=headers)
+        return Response(content=archive_bytes, media_type=media_type, headers=headers)
 
     # ---------------------------------------------------------------- yank / unyank
 
@@ -202,6 +246,34 @@ def create_app(
     def get_bundle(tenant: str, name: str) -> dict[str, Any]:
         return service.get_bundle(tenant, name)
 
+    @app.get("/v1/bundles/{tenant}/{name}/archive")
+    def bundle_archive(
+        tenant: str,
+        name: str,
+        request: Request,
+        format: str = "tar.gz",
+    ) -> Response:
+        if format not in ARCHIVE_FORMATS:
+            raise LyrebirdError(
+                "invalid_request",
+                f"unsupported archive format {format!r}; use tar.gz or zip",
+                422,
+            )
+        files, info = service.get_bundle_archive(tenant, name)
+        archive_bytes, media_type = build_archive(files, format)
+        bundle = info["bundle"]
+        revision = bundle["revision"]
+        etag = info["etag"]
+        headers = {
+            "ETag": f'"{etag}"',
+            "Cache-Control": REVALIDATE_CACHE,
+            "X-Lyrebird-Bundle-Revision": str(revision),
+            "Content-Disposition": (f'attachment; filename="{tenant}-{name}-r{revision}.{format}"'),
+        }
+        if _etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers=headers)
+        return Response(content=archive_bytes, media_type=media_type, headers=headers)
+
     @app.put("/v1/bundles/{tenant}/{name}/pins/{skill_name}")
     def put_pin(
         tenant: str,
@@ -218,13 +290,27 @@ def create_app(
     # ---------------------------------------------------------------- resolve
 
     @app.post("/v1/resolve")
-    def resolve(payload: ResolveRequest, request: Request) -> Response:
+    def resolve(payload: ResolveRequest, request: Request, format: str = "json") -> Response:
+        if format not in ("json", "prompt"):
+            raise LyrebirdError(
+                "invalid_request",
+                f"unsupported resolve format {format!r}; use json or prompt",
+                422,
+            )
         tenant = payload.tenant or service.default_tenant
         result = service.resolve(tenant, bundle=payload.bundle, selectors=payload.selectors)
         etag = result["etag"]
-        headers = {"ETag": f'"{etag}"'}
+        headers = {"ETag": f'"{etag}"', "Cache-Control": REVALIDATE_CACHE}
         if _etag_matches(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers=headers)
+        result = dict(result)
+        result["base_url"] = str(request.base_url).rstrip("/")
+        if format == "prompt":
+            return Response(
+                content=render_prompt_catalogue(result),
+                media_type="text/markdown; charset=utf-8",
+                headers=headers,
+            )
         return JSONResponse(content=result, headers=headers)
 
     return app
