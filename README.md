@@ -4,9 +4,11 @@ A local skills registry and runtime resolution service for **Agent Skills**
 (`SKILL.md`). One registry, one canonical format, served as an index that hosts
 put in a prompt and a body they fetch only when a skill is engaged.
 
-**Status:** M0 (local loop) and M1 (MCP + launchd) built. See the design charter
-at [`docs/design/2026-12-17-lyrebird.md`](docs/design/2026-12-17-lyrebird.md)
-and the HTTP contract at
+**Status:** M0 (local loop), M1 (MCP + launchd), and API-first asset delivery
+built. Start with the [User Manual](docs/manual.md) for workflows, reference,
+and troubleshooting. Deeper docs: the design charter at
+[`docs/design/2026-12-17-lyrebird.md`](docs/design/2026-12-17-lyrebird.md) and
+the HTTP contract at
 [`docs/design/2026-12-17-http-contract.md`](docs/design/2026-12-17-http-contract.md).
 
 ## Quickstart
