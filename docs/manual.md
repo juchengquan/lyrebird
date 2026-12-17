@@ -21,11 +21,12 @@ things are the way they are see
 7. [Pulling skills into a directory](#7-pulling-skills-into-a-directory)
 8. [Consuming skills from a host](#8-consuming-skills-from-a-host)
 9. [CLI reference](#9-cli-reference)
-10. [HTTP API quick reference](#10-http-api-quick-reference)
-11. [Configuration reference](#11-configuration-reference)
-12. [Operations and security](#12-operations-and-security)
-13. [Troubleshooting](#13-troubleshooting)
-14. [Development and checks](#14-development-and-checks)
+10. [Configuration reference](#10-configuration-reference)
+11. [Operations and security](#11-operations-and-security)
+12. [Troubleshooting](#12-troubleshooting)
+13. [Development and checks](#13-development-and-checks)
+
+Host guides: [HTTP asset API](host-http.md) · [MCP server](host-mcp.md)
 
 ---
 
@@ -266,93 +267,27 @@ uv run lyre pull --selector local/pdf@1.0.0 --selector local/code-review@stable 
 
 ## 8. Consuming skills from a host
 
-### 8a. Filesystem (Claude Code, Flock, Codex, deepagents)
+There are three ways a host gets skills out of Lyrebird. They serve the same
+registry and versions; pick by how the host loads skills.
 
-Point `lyre pull` at the directory the framework reads, or download a
-deterministic archive:
-
-```bash
-# one skill version
-curl -fsS http://127.0.0.1:8788/v1/skills/local/pdf/versions/1.0.0/archive | tar -xz -C ./skills
-# zip instead
-curl -fsS "http://127.0.0.1:8788/v1/skills/local/pdf/versions/1.0.0/archive?format=zip" -o pdf.zip
-# a bundle (extracts skill directories + .lyrebird.lock.json at the root)
-curl -fsS http://127.0.0.1:8788/v1/bundles/local/dev-skills/archive | tar -xz -C ./skills
-```
-
-Archives match the `lyre pull` layout (`<skill-name>/…`) and are deterministic:
-same content → identical bytes (sorted entries, fixed mtime, uid/gid 0, mode
-0644).
-
-### 8b. Raw HTTP assets (any language, no MCP)
-
-```bash
-BASE=http://127.0.0.1:8788
-
-# index as JSON: entries carry relative body_url / manifest_url / archive_url,
-# plus top-level base_url (scheme://host:port)
-curl -s -X POST $BASE/v1/resolve -H 'content-type: application/json' -d '{}'
-
-# index as a ready-to-inject prompt block
-curl -s -X POST "$BASE/v1/resolve?format=prompt" -H 'content-type: application/json' -d '{}'
-
-# fetch the body of the resolved version, then resources on demand
-curl -s $BASE/v1/skills/local/pdf/versions/1.0.0/body
-curl -s $BASE/v1/skills/local/pdf/versions/1.0.0/files/references/reference.md
-```
-
-Resolve body options: exactly one of `{"bundle": "dev-skills"}`,
-`{"selectors": ["local/pdf@stable"]}`, or `{}` (all current). Optional
-`"tenant"` defaults to `local`. Requesting a different format than `json` or
-`prompt` returns `422 invalid_request`.
-
-Caching:
-
-- Versioned assets (`body`, `files`, skill `archive`) return
-  `Cache-Control: private, max-age=31536000, immutable` and `ETag`; send
-  `If-None-Match` to get `304`.
-- Mutable responses (`resolve`, list, summary, bundle archive) return
-  `Cache-Control: no-cache`; resolve and bundle archive carry `ETag` for
-  revalidation.
-- Archives: `Content-Type` `application/gzip` or `application/zip`,
-  `Content-Disposition: attachment; filename="…"`. Bundle archive adds
-  `X-Lyrebird-Bundle-Revision` and embeds `.lyrebird.lock.json`.
-
-### 8c. MCP (`lyre mcp`)
-
-`lyre mcp` is a stdio MCP server spawned by the host; it proxies to the daemon
-over HTTP using the same config. Register it in an MCP-capable host:
-
-```bash
-# Claude Code (user scope; remove with: claude mcp remove lyre -s user)
-claude mcp add --transport stdio --scope user lyre -- /Users/blackmount8/_repository/lyrebird/.venv/bin/lyre mcp
-```
-
-Generic host config:
-
-```json
-{"mcpServers": {"lyre": {"command": "/absolute/path/to/lyre", "args": ["mcp"]}}}
-```
-
-Tools:
-
-| Tool | Input | Returns |
+| Path | Host style | Guide |
 |---|---|---|
-| `resolve_skills` | `{bundle?, selectors?}` | same JSON object as `POST /v1/resolve` |
-| `list_skills` | `{q?}` | published skills with channels/current version |
-| `load_skill` | `{skill, version?}` | `{id, tenant, name, version, digest, yanked, description, body, files}` |
-| `read_skill_file` | `{skill, path, version?}` | `{skill, version, path, size, encoding, content}` — utf-8 text or base64 (256 KiB cap) |
+| **Filesystem** | Reads `SKILL.md` directories (Claude Code, Flock, Codex, deepagents) | [`lyre pull`](#7-pulling-skills-into-a-directory) or the archive endpoints in the [HTTP guide](host-http.md#archives) |
+| **HTTP assets** | Builds its own prompt / fetches URLs (any language, curl, agents with web-fetch) | [HTTP host guide](host-http.md) |
+| **MCP** | MCP-capable host with no native skill loader | [MCP host guide](host-mcp.md) |
 
-`skill` is `tenant/name`; selector syntax (`local/pdf@stable`) is accepted, and
-`version` defaults to `latest`. MCP is pull-based: the model calls
-`resolve_skills` for the index and `load_skill` for the body; nothing is
-injected automatically. If the daemon is unreachable, a tool returns an MCP
-error naming the URL and hinting `lyre serve`.
+Short version:
 
-MCP is one path among three: use **HTTP API** when a host builds its own prompt;
-use **`lyre pull` / archives** for frameworks that read skill directories; use
-**MCP** for hosts without a native skill loader or when you want the live
-registry without syncing files.
+- **Filesystem**: `lyre pull <bundle|--all|--selector …> --into <dir>` or
+  `curl -fsS <base>/v1/skills/{tenant}/{name}/versions/{version}/archive | tar -xz -C <dir>`.
+  Archives are deterministic and match the `lyre pull` layout.
+- **HTTP**: `POST /v1/resolve` for the index (JSON, or `?format=prompt` for a
+  ready-to-inject markdown block), then `GET …/body` and `GET …/files/{path}`,
+  or download a whole archive. Versioned assets are immutable-cacheable with
+  ETag/304.
+- **MCP**: register `lyre mcp` as a stdio server; the model calls
+  `resolve_skills`, `list_skills`, `load_skill`, `read_skill_file` to pull the
+  index and bodies on demand.
 
 ## 9. CLI reference
 
@@ -379,39 +314,7 @@ Global flags (before the command): `--url URL`, `--tenant T`, `--config PATH`,
 pull` requires exactly one mode: a bundle name, `--all`, or one or more
 `--selector` flags.
 
-## 10. HTTP API quick reference
-
-Base `http://127.0.0.1:8788`; JSON unless noted. Errors use
-`{"error": {"code": "...", "message": "...", "details": {...}?}}`. Full details
-and payloads: [`2026-12-17-http-contract.md`](design/2026-12-17-http-contract.md).
-
-| Method & path | Purpose |
-|---|---|
-| `GET /health` | liveness: `{"status":"ok","version":"0.1.0","db":"ok"}` |
-| `POST /v1/skills/{tenant}/{name}/versions` | publish (`version` + `files: [{path, content_base64}]`) |
-| `GET /v1/skills?q=&tenant=` | list/search |
-| `GET /v1/skills/{tenant}/{name}` | skill summary |
-| `GET /v1/skills/{tenant}/{name}/versions/{version}` | version manifest |
-| `GET /v1/skills/{tenant}/{name}/versions/{version}/body` | raw `SKILL.md` |
-| `GET /v1/skills/{tenant}/{name}/versions/{version}/files/{path}` | raw resource file |
-| `GET /v1/skills/{tenant}/{name}/versions/{version}/archive[?format=tar.gz\|zip]` | deterministic skill archive |
-| `POST …/versions/{version}/yank` / `unyank` | yank / un-yank |
-| `PUT`/`DELETE /v1/skills/{tenant}/{name}/channels/{channel}` | set (`{"version":"1.0.1"}`) / remove channel |
-| `POST /v1/bundles/{tenant}/{name}` | create bundle (`201`) |
-| `GET /v1/bundles?tenant=` / `GET /v1/bundles/{tenant}/{name}` | list / show bundles |
-| `PUT`/`DELETE /v1/bundles/{tenant}/{name}/pins/{skill_name}` | add/replace pin (`{"version":"stable"}`) / remove pin |
-| `GET /v1/bundles/{tenant}/{name}/archive[?format=tar.gz\|zip]` | deterministic bundle archive |
-| `POST /v1/resolve[?format=json\|prompt]` | resolve index (JSON or prompt-catalogue markdown) |
-| `GET /openapi.json`, `GET /docs` | OpenAPI 3.1 spec, Swagger UI |
-
-Common codes: `404` `skill_not_found`, `version_not_found`, `file_not_found`,
-`bundle_not_found`, `pin_not_found`, `channel_not_found`; `409`
-`version_exists`, `channel_reserved`, `version_yanked`, `bundle_exists`,
-`digest_mismatch`; `422` `invalid_request`, `invalid_skill`,
-`invalid_version`, `invalid_channel`, `invalid_bundle_name`,
-`invalid_selector`.
-
-## 11. Configuration reference
+## 10. Configuration reference
 
 | Setting | Config key | Env | Default |
 |---|---|---|---|
@@ -425,7 +328,7 @@ Common codes: `404` `skill_not_found`, `version_not_found`, `file_not_found`,
 Precedence: CLI flags > environment > `config.toml` > defaults. Unknown keys in
 `config.toml` are ignored.
 
-## 12. Operations and security
+## 11. Operations and security
 
 - **Security model (v1):** no authentication; loopback-only. Anyone who can
   reach the port can read and publish skills. Never bind a non-loopback host
@@ -442,7 +345,7 @@ Precedence: CLI flags > environment > `config.toml` > defaults. Unknown keys in
   `lyre service install` to reload the plist.
 - **Uninstall the agent:** `lyre service uninstall` (data is untouched).
 
-## 13. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
@@ -458,7 +361,7 @@ Precedence: CLI flags > environment > `config.toml` > defaults. Unknown keys in
 | MCP shows `Not checked (folder not trusted)` | Claude Code's non-interactive health check refuses untrusted folders; open an interactive session in a trusted project and check `/mcp`, or ask the model to call `resolve_skills`. Real MCP failures look like tool errors with `lyre serve` in the message. |
 | Skill published but not visible to framework | check `lyre list`, then re-pull into the directory the framework reads (bundles pin exact versions — re-pin with `lyre bundle add`). |
 
-## 14. Development and checks
+## 13. Development and checks
 
 ```bash
 cd ~/_repository/lyrebird

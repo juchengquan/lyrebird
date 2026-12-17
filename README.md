@@ -110,6 +110,9 @@ uv run lyre pull --selector local/pdf@1.0.0 --selector local/code-review@stable 
 
 ## Connect a host
 
+Guides: [HTTP asset API](docs/host-http.md) · [MCP server](docs/host-mcp.md) ·
+[User manual](docs/manual.md).
+
 **MCP (stdio)** — for MCP-capable hosts (Codex, Claude Desktop, Cursor, etc.),
 register `lyre mcp` as an MCP server. It reads the same config as the CLI and
 proxies to the local daemon:
