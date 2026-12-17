@@ -6,9 +6,9 @@ from lyrebird.config import Config, load_config
 def test_defaults(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("LYREBIRD_CONFIG", str(tmp_path / "missing.toml"))
     cfg = load_config()
-    assert cfg.server_url == "http://127.0.0.1:8787"
+    assert cfg.server_url == "http://127.0.0.1:8788"
     assert cfg.tenant == "local"
-    assert cfg.port == 8787
+    assert cfg.port == 8788
     assert cfg.data_dir == Config().data_dir
 
 

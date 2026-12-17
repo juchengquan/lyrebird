@@ -15,7 +15,7 @@ and the HTTP contract at
 cd ~/_repository/lyrebird
 uv sync
 
-# terminal 1 — the local daemon (127.0.0.1:8787)
+# terminal 1 — the local daemon (127.0.0.1:8788)
 uv run lyre serve
 
 # terminal 2
@@ -32,17 +32,17 @@ A skill is a directory containing `SKILL.md` (Agent Skills frontmatter: required
 default tenant `local` as `local/<name>`.
 
 `lyre serve` runs in the foreground. Interactive API docs are at
-`http://127.0.0.1:8787/docs` (OpenAPI at `/openapi.json`), health at `/health`.
+`http://127.0.0.1:8788/docs` (OpenAPI at `/openapi.json`), health at `/health`.
 
 ## Configuration
 
 Optional `~/.config/lyrebird/config.toml`:
 
 ```toml
-server_url = "http://127.0.0.1:8787"  # what clients (CLI, MCP) call
+server_url = "http://127.0.0.1:8788"  # what clients (CLI, MCP) call
 tenant = "local"                      # default tenant
 host = "127.0.0.1"                    # what `lyre serve` binds
-port = 8787
+port = 8788
 data_dir = "~/.local/share/lyrebird"  # SQLite db + content-addressed blobs
 ```
 

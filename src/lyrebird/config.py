@@ -7,10 +7,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_SERVER_URL = "http://127.0.0.1:8787"
+DEFAULT_SERVER_URL = "http://127.0.0.1:8788"
 DEFAULT_TENANT = "local"
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8787
+DEFAULT_PORT = 8788
 
 
 def default_config_path() -> Path:

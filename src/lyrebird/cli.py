@@ -375,10 +375,16 @@ def _dispatch(args: argparse.Namespace, client: Client, base_url: str, tenant: s
         ]
         try:
             health = client.json("GET", "/health")
-            lines.append(
-                f"daemon: {health.get('status')} at {base_url} "
-                f"(version {health.get('version')}, db {health.get('db')})"
-            )
+            if not isinstance(health, dict) or "version" not in health or "db" not in health:
+                lines.append(
+                    f"daemon: unexpected service at {base_url} (not Lyrebird); "
+                    "is the port taken by another app?"
+                )
+            else:
+                lines.append(
+                    f"daemon: {health.get('status')} at {base_url} "
+                    f"(version {health.get('version')}, db {health.get('db')})"
+                )
         except LyrebirdError as exc:
             lines.append(f"daemon: unreachable at {base_url}: {exc.message}")
         print("\n".join(lines))

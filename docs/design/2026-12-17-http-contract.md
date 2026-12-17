@@ -2,7 +2,7 @@
 
 **Status:** draft contract, settled from grilling Q1–Q32; M0 not started.
 **Date:** 2026-12-17.
-**Base URL:** `http://127.0.0.1:8787` (configurable in `~/.config/lyrebird/config.toml`,
+**Base URL:** `http://127.0.0.1:8788` (configurable in `~/.config/lyrebird/config.toml`,
 `LYREBIRD_URL` for clients, `LYREBIRD_PORT` / `--port` for the daemon).
 **Docs:** FastAPI serves OpenAPI 3.1 at `/openapi.json` and Swagger UI at `/docs`.
 **Content type:** `application/json` unless noted. Field names are snake_case.
