@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-
 from conftest import encode_files, make_skill_md
 
 
@@ -30,7 +28,9 @@ def test_publish_statuses_and_error_envelope(client) -> None:
     assert again.status_code == 200
     assert again.json()["digest"] == manifest["digest"]
 
-    conflict = publish(client, files={"SKILL.md": make_skill_md("pdf-redlines", body="# Changed\n")})
+    conflict = publish(
+        client, files={"SKILL.md": make_skill_md("pdf-redlines", body="# Changed\n")}
+    )
     assert conflict.status_code == 409
     body = conflict.json()
     assert body["error"]["code"] == "version_exists"
@@ -42,7 +42,10 @@ def test_publish_statuses_and_error_envelope(client) -> None:
 
     bad_b64 = client.post(
         "/v1/skills/local/x/versions",
-        json={"version": "1.0.0", "files": [{"path": "SKILL.md", "content_base64": "!!!not-base64"}]},
+        json={
+            "version": "1.0.0",
+            "files": [{"path": "SKILL.md", "content_base64": "!!!not-base64"}],
+        },
     )
     assert bad_b64.status_code == 422
     assert bad_b64.json()["error"]["code"] == "invalid_request"
@@ -140,7 +143,9 @@ def test_yank_channel_and_bundle_endpoints(client) -> None:
     put = client.put("/v1/skills/local/pdf-redlines/channels/stable", json={"version": "1.0.0"})
     assert put.status_code == 200
     assert put.json()["channel"] == "stable"
-    reserved = client.put("/v1/skills/local/pdf-redlines/channels/latest", json={"version": "1.0.0"})
+    reserved = client.put(
+        "/v1/skills/local/pdf-redlines/channels/latest", json={"version": "1.0.0"}
+    )
     assert reserved.status_code == 422
     assert reserved.json()["error"]["code"] == "invalid_channel"
 
@@ -165,7 +170,9 @@ def test_yank_channel_and_bundle_endpoints(client) -> None:
     removed = client.delete("/v1/bundles/local/flock-default/pins/pdf-redlines")
     assert removed.status_code == 200
     assert removed.json()["pins"] == []
-    assert client.delete("/v1/skills/local/pdf-redlines/channels/stable").json() == {"removed": "stable"}
+    assert client.delete("/v1/skills/local/pdf-redlines/channels/stable").json() == {
+        "removed": "stable"
+    }
 
 
 def test_resolve_etag_and_errors(client) -> None:
@@ -182,9 +189,7 @@ def test_resolve_etag_and_errors(client) -> None:
     )
     assert not_modified.status_code == 304
     assert not_modified.content == b""
-    unquoted = client.post(
-        "/v1/resolve", json={}, headers={"If-None-Match": payload["etag"]}
-    )
+    unquoted = client.post("/v1/resolve", json={}, headers={"If-None-Match": payload["etag"]})
     assert unquoted.status_code == 304
 
     both = client.post("/v1/resolve", json={"bundle": "b", "selectors": ["local/pdf-redlines"]})

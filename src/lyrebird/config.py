@@ -59,9 +59,11 @@ def load_config(config_path: Path | None = None) -> Config:
 
     data_dir = Path(str(values.pop("data_dir", default_data_dir()))).expanduser()
     port_raw = values.pop("port", DEFAULT_PORT)
+    if isinstance(port_raw, bool) or not isinstance(port_raw, (int, str)):
+        raise ValueError(f"invalid port: {port_raw!r}")
     try:
-        port = int(port_raw)  # type: ignore[arg-type]
-    except (TypeError, ValueError) as exc:
+        port = int(port_raw)
+    except ValueError as exc:
         raise ValueError(f"invalid port: {port_raw!r}") from exc
 
     return Config(

@@ -4,10 +4,9 @@ import json
 import socket
 from pathlib import Path
 
-import pytest
+from conftest import make_skill_md
 
 from lyrebird.cli import main
-from conftest import make_skill_md
 
 
 def write_skill(
@@ -84,8 +83,12 @@ def test_cli_publish_resolve_pull_cycle(live_server, tmp_path: Path, capsys) -> 
     target = tmp_path / "pulled"
     assert run(url, "pull", "flock-default", "--into", str(target)) == 0
     assert "pulled 1 skills, 3 files" in capsys.readouterr().out
-    assert (target / "pdf-redlines" / "SKILL.md").read_bytes() == (skill_dir / "SKILL.md").read_bytes()
-    assert (target / "pdf-redlines" / "references" / "checklist.md").read_bytes() == b"# Checklist\n"
+    assert (target / "pdf-redlines" / "SKILL.md").read_bytes() == (
+        skill_dir / "SKILL.md"
+    ).read_bytes()
+    assert (
+        target / "pdf-redlines" / "references" / "checklist.md"
+    ).read_bytes() == b"# Checklist\n"
     assert (target / "pdf-redlines" / "scripts" / "blob.bin").read_bytes() == b"\x00\x01\x02"
     lock = json.loads((target / ".lyrebird.lock.json").read_text())
     assert lock["mode"] == "bundle"
@@ -119,9 +122,7 @@ def test_cli_publish_resolve_pull_cycle(live_server, tmp_path: Path, capsys) -> 
     assert json.loads(capsys.readouterr().out)["yanked"] is False
 
 
-def test_cli_pull_conflict_force_and_prune_removed_pin(
-    live_server, tmp_path: Path, capsys
-) -> None:
+def test_cli_pull_conflict_force_and_prune_removed_pin(live_server, tmp_path: Path, capsys) -> None:
     url = live_server
     first = write_skill(tmp_path / "src", "alpha")
     second = write_skill(tmp_path / "src", "beta")
@@ -171,7 +172,20 @@ def test_cli_unreachable_and_serve_bind_guard(tmp_path: Path, capsys) -> None:
     assert "daemon_unreachable" in err
     assert "lyre serve" in err
 
-    assert main(["serve", "--host", "0.0.0.0", "--port", str(free_port()), "--data-dir", str(tmp_path / "d")]) == 2
+    assert (
+        main(
+            [
+                "serve",
+                "--host",
+                "0.0.0.0",  # noqa: S104 - intentionally testing the refusal
+                "--port",
+                str(free_port()),
+                "--data-dir",
+                str(tmp_path / "d"),
+            ]
+        )
+        == 2
+    )
     err = capsys.readouterr().err
     assert "refusing to bind non-loopback" in err
 

@@ -21,6 +21,8 @@ lyre = "lyrebird.cli:main"
 dev = [
     "pytest>=8",
     "httpx>=0.27",
+    "ruff>=0.16.3",
+    "ty>=0.0.72",
 ]
 
 [build-system]
@@ -29,3 +31,50 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lyrebird"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",    # pycodestyle
+    "F",         # pyflakes
+    "I",         # import sorting
+    "UP",        # pyupgrade
+    "B",         # bugbear
+    "SIM",       # simplify
+    "C4",        # comprehensions
+    "RUF",       # ruff-specific
+    "ANN",       # annotations
+    "ARG",       # unused arguments
+    "BLE",       # blind except
+    "S",         # bandit
+    "PTH",       # pathlib over os.path
+    "RET",       # return consistency
+    "TID",       # tidy imports
+]
+# `Any` is load-bearing at the JSON/HTTP seams.
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert, take untyped fixtures, import locally to keep a case readable,
+# and compare against literals.
+"tests/**" = ["S101", "ANN", "ARG", "PLC0415", "PLR2004", "S108", "S607", "RUF012"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["lyrebird"]
+
+[tool.ty.environment]
+python-version = "3.12"
+python = ".venv"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.ty.terminal]
+output-format = "concise"
+error-on-warning = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

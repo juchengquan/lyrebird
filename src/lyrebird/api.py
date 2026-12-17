@@ -93,7 +93,11 @@ def create_app(
     @app.get("/health")
     def health() -> Any:
         ok = service.store.health()
-        payload = {"status": "ok" if ok else "error", "version": __version__, "db": "ok" if ok else "error"}
+        payload = {
+            "status": "ok" if ok else "error",
+            "version": __version__,
+            "db": "ok" if ok else "error",
+        }
         if not ok:
             return JSONResponse(status_code=503, content=payload)
         return payload

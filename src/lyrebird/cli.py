@@ -37,9 +37,7 @@ def _split_skill_ref(ref: str, default_tenant: str) -> tuple[str, str]:
 
 def _split_version_ref(ref: str, default_tenant: str) -> tuple[str, str, str]:
     if "@" not in ref:
-        raise LyrebirdError(
-            "invalid_selector", f"expected <skill>@<version>, got {ref!r}", 422
-        )
+        raise LyrebirdError("invalid_selector", f"expected <skill>@<version>, got {ref!r}", 422)
     skill_part, version = ref.rsplit("@", 1)
     if not version:
         raise LyrebirdError("invalid_selector", f"missing version in {ref!r}", 422)
@@ -66,9 +64,7 @@ def _read_skill_dir(directory: Path) -> tuple[str, list[dict[str, str]]]:
         for d in list(dirs):
             candidate = Path(root) / d
             if candidate.is_symlink():
-                raise LyrebirdError(
-                    "invalid_skill", f"symlinks are not allowed: {candidate}", 422
-                )
+                raise LyrebirdError("invalid_skill", f"symlinks are not allowed: {candidate}", 422)
         for fn in filenames:
             path = Path(root) / fn
             if path.is_symlink():
@@ -78,15 +74,9 @@ def _read_skill_dir(directory: Path) -> tuple[str, list[dict[str, str]]]:
                 content = path.read_bytes()
             except OSError as exc:
                 raise LyrebirdError("invalid_skill", f"cannot read {path}: {exc}", 422) from exc
-            files.append(
-                {"path": rel, "content_base64": base64.b64encode(content).decode("ascii")}
-            )
+            files.append({"path": rel, "content_base64": base64.b64encode(content).decode("ascii")})
     skill_md = next(
-        (
-            base64.b64decode(item["content_base64"])
-            for item in files
-            if item["path"] == "SKILL.md"
-        ),
+        (base64.b64decode(item["content_base64"]) for item in files if item["path"] == "SKILL.md"),
         None,
     )
     if skill_md is None:
@@ -235,20 +225,14 @@ def _cmd_serve(args: argparse.Namespace, cfg: Any) -> int:
     return 0
 
 
-def _dispatch(
-    args: argparse.Namespace, client: Client, base_url: str, tenant: str
-) -> int:
+def _dispatch(args: argparse.Namespace, client: Client, base_url: str, tenant: str) -> int:
     command = args.command
 
     if command == "publish":
         name, files = _read_skill_dir(Path(args.directory).expanduser())
         body = {"version": args.skill_version, "files": files}
-        manifest = client.json(
-            "POST", Client.skill_path(tenant, name) + "/versions", body
-        )
-        print(
-            f"published {manifest['id']}@{manifest['version']} ({manifest['digest']})"
-        )
+        manifest = client.json("POST", Client.skill_path(tenant, name) + "/versions", body)
+        print(f"published {manifest['id']}@{manifest['version']} ({manifest['digest']})")
         return 0
 
     if command == "list":
@@ -278,11 +262,7 @@ def _dispatch(
         base = Client.skill_path(skill_tenant, name)
         channel = urllib.parse.quote(args.channel, safe="")
         if args.channel_action == "set":
-            _print_json(
-                client.json(
-                    "PUT", f"{base}/channels/{channel}", {"version": args.version}
-                )
-            )
+            _print_json(client.json("PUT", f"{base}/channels/{channel}", {"version": args.version}))
         else:
             _print_json(client.json("DELETE", f"{base}/channels/{channel}"))
         return 0
@@ -347,9 +327,7 @@ def _dispatch(
             body: dict[str, Any] = {"tenant": tenant, "bundle": args.bundle}
         elif args.selectors:
             if args.all:
-                raise LyrebirdError(
-                    "invalid_request", "pass selectors or --all, not both", 422
-                )
+                raise LyrebirdError("invalid_request", "pass selectors or --all, not both", 422)
             body = {"tenant": tenant, "selectors": args.selectors}
         else:
             body = {"tenant": tenant}

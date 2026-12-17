@@ -30,12 +30,14 @@ def test_render_plist(tmp_path: Path) -> None:
 def test_install_and_uninstall_commands(tmp_path: Path) -> None:
     home = tmp_path / "home"
     install = launchd.install_commands(home, 501)
-    assert install[0][:2] == ["launchctl", "bootout"]
+    assert install[0][:2] == ["/bin/launchctl", "bootout"]
     assert install[0][2] == "gui/501/local.lyrebird"
-    assert install[1][:2] == ["launchctl", "bootstrap"]
+    assert install[1][:2] == ["/bin/launchctl", "bootstrap"]
     assert install[1][2] == "gui/501"
     assert install[1][3] == str(home / "Library" / "LaunchAgents" / "local.lyrebird.plist")
-    assert launchd.uninstall_commands(501) == [["launchctl", "bootout", "gui/501/local.lyrebird"]]
+    assert launchd.uninstall_commands(501) == [
+        ["/bin/launchctl", "bootout", "gui/501/local.lyrebird"]
+    ]
 
 
 def test_install_writes_plist_and_calls_launchctl(tmp_path: Path, monkeypatch) -> None:

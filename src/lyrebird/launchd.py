@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 LABEL = "local.lyrebird"
+LAUNCHCTL = "/bin/launchctl"
 
 
 def plist_path(home: str | Path) -> Path:
@@ -46,17 +47,17 @@ def render_plist(home: str | Path, python: str | None = None) -> bytes:
 
 def install_commands(home: str | Path, uid: int) -> list[list[str]]:
     return [
-        ["launchctl", "bootout", f"gui/{uid}/{LABEL}"],
-        ["launchctl", "bootstrap", f"gui/{uid}", str(plist_path(home))],
+        [LAUNCHCTL, "bootout", f"gui/{uid}/{LABEL}"],
+        [LAUNCHCTL, "bootstrap", f"gui/{uid}", str(plist_path(home))],
     ]
 
 
 def uninstall_commands(uid: int) -> list[list[str]]:
-    return [["launchctl", "bootout", f"gui/{uid}/{LABEL}"]]
+    return [[LAUNCHCTL, "bootout", f"gui/{uid}/{LABEL}"]]
 
 
 def _run(argv: list[str], may_fail: bool) -> bool:
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603  # fixed argv list, never a shell
         argv,
         stdout=subprocess.DEVNULL if may_fail else None,
         stderr=subprocess.DEVNULL if may_fail else None,
@@ -100,8 +101,8 @@ def uninstall(home: str | Path | None = None) -> Path:
 
 def is_loaded(uid: int | None = None) -> bool:
     uid_value = os.getuid() if uid is None else uid
-    result = subprocess.run(
-        ["launchctl", "print", f"gui/{uid_value}/{LABEL}"],
+    result = subprocess.run(  # noqa: S603  # fixed argv list, never a shell
+        [LAUNCHCTL, "print", f"gui/{uid_value}/{LABEL}"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,

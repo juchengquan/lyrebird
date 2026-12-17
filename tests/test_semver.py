@@ -6,12 +6,31 @@ from lyrebird.semver import is_semver, is_stable, prerelease_of, semver_key
 
 
 def test_valid_versions() -> None:
-    for text in ("0.0.0", "1.0.0", "1.2.3", "10.20.30", "1.0.0-alpha", "1.0.0-alpha.1", "2.0.0-beta.11"):
+    for text in (
+        "0.0.0",
+        "1.0.0",
+        "1.2.3",
+        "10.20.30",
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "2.0.0-beta.11",
+    ):
         assert is_semver(text), text
 
 
 def test_invalid_versions() -> None:
-    for text in ("1", "1.0", "01.0.0", "1.0.0+build", "v1.0.0", "1.0.0-", "1.0.0-01", "", "latest", "1.0.0.0"):
+    for text in (
+        "1",
+        "1.0",
+        "01.0.0",
+        "1.0.0+build",
+        "v1.0.0",
+        "1.0.0-",
+        "1.0.0-01",
+        "",
+        "latest",
+        "1.0.0.0",
+    ):
         assert not is_semver(text), text
 
 

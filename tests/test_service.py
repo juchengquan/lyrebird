@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import make_skill_md
 
 from lyrebird.errors import LyrebirdError
 from lyrebird.service import LyrebirdService
-from conftest import make_skill_md
 
 
 @pytest.fixture
@@ -49,7 +49,9 @@ def test_publish_idempotent_and_conflict(service: LyrebirdService) -> None:
 
 
 def test_publish_validation(service: LyrebirdService) -> None:
-    expect_error("invalid_version", service.publish, "local", "a", "1.0", [("SKILL.md", make_skill_md("a"))])
+    expect_error(
+        "invalid_version", service.publish, "local", "a", "1.0", [("SKILL.md", make_skill_md("a"))]
+    )
     expect_error("invalid_skill", service.publish, "local", "a", "1.0.0", [("x.txt", b"x")])
     expect_error(
         "invalid_skill",
@@ -75,7 +77,14 @@ def test_publish_validation(service: LyrebirdService) -> None:
         "1.0.0",
         [("SKILL.md", make_skill_md("other"))],
     )
-    expect_error("invalid_request", service.publish, "Bad_Tenant", "a", "1.0.0", [("SKILL.md", make_skill_md("a"))])
+    expect_error(
+        "invalid_request",
+        service.publish,
+        "Bad_Tenant",
+        "a",
+        "1.0.0",
+        [("SKILL.md", make_skill_md("a"))],
+    )
 
 
 def test_tenants_are_isolated(service: LyrebirdService) -> None:
@@ -128,7 +137,9 @@ def test_versioning_channels_and_yank(service: LyrebirdService) -> None:
     restored = service.set_yanked("local", "pdf-redlines", "1.1.0", False)
     assert restored["yanked"] is False
     assert service.get_skill_summary("local", "pdf-redlines")["latest"] == "1.1.0"
-    assert m1["digest"] == m2["digest"]  # identical bytes -> identical content-addressed tree digest
+    assert (
+        m1["digest"] == m2["digest"]
+    )  # identical bytes -> identical content-addressed tree digest
 
 
 def test_prerelease_only_has_no_latest(service: LyrebirdService) -> None:
@@ -196,9 +207,15 @@ def test_bundles_and_pins(service: LyrebirdService) -> None:
 
     expect_error("bundle_not_found", service.resolve, "local", bundle="missing")
     expect_error("skill_not_found", service.put_pin, "local", "flock-default", "nope", "latest")
-    expect_error("version_not_found", service.put_pin, "local", "flock-default", "pdf-redlines", "9.9.9")
-    expect_error("channel_not_found", service.put_pin, "local", "flock-default", "pdf-redlines", "beta")
-    expect_error("invalid_selector", service.put_pin, "local", "flock-default", "pdf-redlines", "BAD!")
+    expect_error(
+        "version_not_found", service.put_pin, "local", "flock-default", "pdf-redlines", "9.9.9"
+    )
+    expect_error(
+        "channel_not_found", service.put_pin, "local", "flock-default", "pdf-redlines", "beta"
+    )
+    expect_error(
+        "invalid_selector", service.put_pin, "local", "flock-default", "pdf-redlines", "BAD!"
+    )
 
     listing = service.list_bundles("local")
     assert [b["name"] for b in listing["bundles"]] == ["flock-default"]
@@ -212,9 +229,14 @@ def test_resolve_modes_etag_and_selectors(service: LyrebirdService) -> None:
 
     all_result = service.resolve("local")
     assert all_result["bundle"] is None
-    assert [e["id"] for e in all_result["skills"]] == ["local/git-conventions", "local/pdf-redlines"]
+    assert [e["id"] for e in all_result["skills"]] == [
+        "local/git-conventions",
+        "local/pdf-redlines",
+    ]
     assert all_result["skills"][1]["version"] == "1.1.0"
-    assert all_result["skills"][1]["body_url"] == "/v1/skills/local/pdf-redlines/versions/1.1.0/body"
+    assert (
+        all_result["skills"][1]["body_url"] == "/v1/skills/local/pdf-redlines/versions/1.1.0/body"
+    )
 
     second = service.resolve("local")
     assert second["etag"] == all_result["etag"]
@@ -223,9 +245,7 @@ def test_resolve_modes_etag_and_selectors(service: LyrebirdService) -> None:
 
     pinned = service.resolve("local", selectors=["local/pdf-redlines@1.0.0"])
     assert pinned["skills"][0]["digest"] == m1["digest"]
-    asserted = service.resolve(
-        "local", selectors=[f"local/pdf-redlines@1.0.0#{m1['digest']}"]
-    )
+    asserted = service.resolve("local", selectors=[f"local/pdf-redlines@1.0.0#{m1['digest']}"])
     assert asserted["skills"][0]["version"] == "1.0.0"
     expect_error(
         "digest_mismatch",
@@ -237,11 +257,22 @@ def test_resolve_modes_etag_and_selectors(service: LyrebirdService) -> None:
     expect_error("invalid_request", service.resolve, "local", bundle="b", selectors=[])
     expect_error("invalid_request", service.resolve, "local", selectors=[])
     expect_error("invalid_selector", service.resolve, "local", selectors=["acme/pdf-redlines"])
-    for bad in ("pdf-redlines", "local/pdf-redlines@", "local//x", "local/a b", "local/a@x y", "local/a#nope"):
+    for bad in (
+        "pdf-redlines",
+        "local/pdf-redlines@",
+        "local//x",
+        "local/a b",
+        "local/a@x y",
+        "local/a#nope",
+    ):
         expect_error("invalid_selector", service.resolve, "local", selectors=[bad])
     expect_error("skill_not_found", service.resolve, "local", selectors=["local/nope"])
-    expect_error("version_not_found", service.resolve, "local", selectors=["local/pdf-redlines@9.9.9"])
-    expect_error("channel_not_found", service.resolve, "local", selectors=["local/pdf-redlines@missing"])
+    expect_error(
+        "version_not_found", service.resolve, "local", selectors=["local/pdf-redlines@9.9.9"]
+    )
+    expect_error(
+        "channel_not_found", service.resolve, "local", selectors=["local/pdf-redlines@missing"]
+    )
 
 
 def test_body_and_files(service: LyrebirdService) -> None:
@@ -256,10 +287,15 @@ def test_body_and_files(service: LyrebirdService) -> None:
     assert body == files["SKILL.md"]
     assert info["digest"] == manifest["digest"]
     assert info["yanked"] is False
-    assert service.get_file("local", "pdf-redlines", "1.0.0", "references/checklist.md") == b"# Checklist\n"
+    assert (
+        service.get_file("local", "pdf-redlines", "1.0.0", "references/checklist.md")
+        == b"# Checklist\n"
+    )
     assert service.get_file("local", "pdf-redlines", "1.0.0", "scripts/blob.bin") == b"\x00\x01\x02"
     expect_error("file_not_found", service.get_file, "local", "pdf-redlines", "1.0.0", "nope.txt")
-    expect_error("file_not_found", service.get_file, "local", "pdf-redlines", "1.0.0", "../SKILL.md")
+    expect_error(
+        "file_not_found", service.get_file, "local", "pdf-redlines", "1.0.0", "../SKILL.md"
+    )
     expect_error("version_not_found", service.get_body, "local", "pdf-redlines", "9.9.9")
     expect_error("skill_not_found", service.get_version, "local", "nope", "1.0.0")
 

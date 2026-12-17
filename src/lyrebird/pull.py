@@ -153,7 +153,7 @@ def pull(
         dest.parent.mkdir(parents=True, exist_ok=True)
         temp = dest.with_name(f".{dest.name}.lyrebird-tmp-{os.getpid()}-{uuid.uuid4().hex}")
         temp.write_bytes(new_files[rel])
-        os.replace(temp, dest)
+        temp.replace(dest)
 
     lock = {
         "lockfile_version": 1,
@@ -166,7 +166,7 @@ def pull(
     lock_text = json.dumps(lock, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     temp = lock_path.with_name(f".{LOCKFILE_NAME}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
     temp.write_text(lock_text, encoding="utf-8")
-    os.replace(temp, lock_path)
+    temp.replace(lock_path)
 
     return {
         "skills": len(pins),

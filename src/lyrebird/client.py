@@ -13,6 +13,9 @@ from .errors import LyrebirdError
 
 class Client:
     def __init__(self, base_url: str, timeout: float = 15.0) -> None:
+        parsed = urllib.parse.urlparse(base_url)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(f"unsupported daemon URL scheme: {base_url!r}")
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
@@ -33,15 +36,21 @@ class Client:
         if json_body is not None:
             data = json.dumps(json_body).encode("utf-8")
             req_headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(url, data=data, method=method, headers=req_headers)
+        request = urllib.request.Request(  # noqa: S310  # scheme checked in __init__
+            url, data=data, method=method, headers=req_headers
+        )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urllib.request.urlopen(  # noqa: S310  # http/https only
+                request, timeout=self.timeout
+            ) as response:
                 body = response.read()
                 return response.status, body, dict(response.headers.items())
         except urllib.error.HTTPError as exc:
             raw = exc.read()
             code = f"http_{exc.code}"
-            message = raw.decode("utf-8", errors="replace").strip() or exc.reason or "request failed"
+            message = (
+                raw.decode("utf-8", errors="replace").strip() or exc.reason or "request failed"
+            )
             details = None
             try:
                 parsed = json.loads(raw.decode("utf-8"))
@@ -106,7 +115,9 @@ class Client:
 
     @staticmethod
     def skill_path(tenant: str, name: str) -> str:
-        return f"/v1/skills/{urllib.parse.quote(tenant, safe='')}/{urllib.parse.quote(name, safe='')}"
+        return (
+            f"/v1/skills/{urllib.parse.quote(tenant, safe='')}/{urllib.parse.quote(name, safe='')}"
+        )
 
     def file_url(self, tenant: str, name: str, version: str, path: str) -> str:
         base = self.skill_path(tenant, name)

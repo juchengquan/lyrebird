@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 import sqlite3
 import uuid
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 from .digest import sha256_hex
 
@@ -72,7 +72,7 @@ class Store:
         self._init_db()
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -109,7 +109,7 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{sha}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         tmp.write_bytes(content)
-        os.replace(tmp, path)
+        tmp.replace(path)
         return sha
 
     def get_blob(self, sha: str) -> bytes:

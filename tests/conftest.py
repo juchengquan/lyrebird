@@ -4,9 +4,9 @@ import base64
 import socket
 import threading
 import time
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 import pytest
 import uvicorn
@@ -23,7 +23,7 @@ def make_skill_md(
     extra: str = "",
 ) -> bytes:
     desc = description or f"Handle {name} tasks. Use when the user asks about {name}."
-    return f"---\nname: {name}\ndescription: {desc}\n{extra}---\n\n{body}".encode("utf-8")
+    return f"---\nname: {name}\ndescription: {desc}\n{extra}---\n\n{body}".encode()
 
 
 def encode_files(files: dict[str, bytes]) -> list[dict[str, str]]:
@@ -62,7 +62,7 @@ def client(app) -> TestClient:
 
 
 @contextmanager
-def run_live_server(data_dir: Path, tenant: str = "local") -> Iterator[str]:
+def run_live_server(data_dir: Path, tenant: str = "local") -> Generator[str, None, None]:
     app = create_app(data_dir=data_dir, default_tenant=tenant)
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))

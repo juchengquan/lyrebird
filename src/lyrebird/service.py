@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,15 +24,11 @@ MAX_BUNDLE_NAME = 64
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def validate_tenant(tenant: str) -> str:
-    if (
-        not isinstance(tenant, str)
-        or not NAME_RE.fullmatch(tenant)
-        or len(tenant) > MAX_TENANT
-    ):
+    if not isinstance(tenant, str) or not NAME_RE.fullmatch(tenant) or len(tenant) > MAX_TENANT:
         raise LyrebirdError(
             "invalid_request",
             f"invalid tenant {tenant!r}: use lowercase letters, digits and single hyphens",
@@ -43,11 +38,7 @@ def validate_tenant(tenant: str) -> str:
 
 
 def validate_skill_name(name: str) -> str:
-    if (
-        not isinstance(name, str)
-        or not NAME_RE.fullmatch(name)
-        or len(name) > MAX_SKILL_NAME
-    ):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name) or len(name) > MAX_SKILL_NAME:
         raise LyrebirdError(
             "invalid_request",
             f"invalid skill name {name!r}: use lowercase letters, digits and single hyphens",
@@ -73,11 +64,7 @@ def validate_channel(channel: str) -> str:
 
 
 def validate_bundle_name(name: str) -> str:
-    if (
-        not isinstance(name, str)
-        or not NAME_RE.fullmatch(name)
-        or len(name) > MAX_BUNDLE_NAME
-    ):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name) or len(name) > MAX_BUNDLE_NAME:
         raise LyrebirdError(
             "invalid_bundle_name",
             f"invalid bundle name {name!r}: use lowercase letters, digits and single hyphens",
@@ -181,9 +168,7 @@ class LyrebirdService:
             )
         return row
 
-    def _latest_row(
-        self, conn: sqlite3.Connection, tenant: str, name: str
-    ) -> sqlite3.Row | None:
+    def _latest_row(self, conn: sqlite3.Connection, tenant: str, name: str) -> sqlite3.Row | None:
         rows = conn.execute(
             "SELECT * FROM versions WHERE tenant = ? AND skill_name = ? AND yanked = 0",
             (tenant, name),
@@ -318,9 +303,17 @@ class LyrebirdService:
                 "files_json, yanked, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
                 (tenant, name, version, digest, frontmatter_json, files_json, created_at),
             )
-            row = self._version_row(conn, tenant, name, version)
-            assert row is not None
-            return self._manifest(row), True
+            return {
+                "id": f"{tenant}/{name}",
+                "tenant": tenant,
+                "name": name,
+                "version": version,
+                "digest": digest,
+                "yanked": False,
+                "created_at": created_at,
+                "frontmatter": frontmatter,
+                "files": entries,
+            }, True
 
     def list_skills(self, tenant: str, q: str | None = None) -> dict[str, Any]:
         validate_tenant(tenant)
@@ -388,9 +381,7 @@ class LyrebirdService:
             )
         return self.store.get_blob(entry["sha256"])
 
-    def set_yanked(
-        self, tenant: str, name: str, version: str, yanked: bool
-    ) -> dict[str, Any]:
+    def set_yanked(self, tenant: str, name: str, version: str, yanked: bool) -> dict[str, Any]:
         validate_tenant(tenant)
         with self.store.connect() as conn:
             row = self._require_version(conn, tenant, name, version)
@@ -405,9 +396,7 @@ class LyrebirdService:
 
     # ------------------------------------------------------------------ channels
 
-    def set_channel(
-        self, tenant: str, name: str, channel: str, version: str
-    ) -> dict[str, Any]:
+    def set_channel(self, tenant: str, name: str, channel: str, version: str) -> dict[str, Any]:
         validate_tenant(tenant)
         validate_channel(channel)
         if not is_semver(version):
@@ -417,7 +406,8 @@ class LyrebirdService:
             if bool(row["yanked"]):
                 raise LyrebirdError(
                     "version_yanked",
-                    f"{tenant}/{name}@{version} is yanked; un-yank it before pointing a channel at it",
+                    f"{tenant}/{name}@{version} is yanked; un-yank it before pointing a "
+                    "channel at it",
                     409,
                     {"id": f"{tenant}/{name}", "version": version},
                 )
@@ -476,9 +466,7 @@ class LyrebirdService:
             ],
         }
 
-    def _require_bundle(
-        self, conn: sqlite3.Connection, tenant: str, name: str
-    ) -> dict[str, Any]:
+    def _require_bundle(self, conn: sqlite3.Connection, tenant: str, name: str) -> dict[str, Any]:
         bundle = self._bundle_dict(conn, tenant, name)
         if bundle is None:
             raise LyrebirdError(
@@ -494,9 +482,7 @@ class LyrebirdService:
         validate_bundle_name(name)
         with self.store.connect() as conn:
             if self._bundle_dict(conn, tenant, name) is not None:
-                raise LyrebirdError(
-                    "bundle_exists", f"bundle {tenant}/{name} already exists", 409
-                )
+                raise LyrebirdError("bundle_exists", f"bundle {tenant}/{name} already exists", 409)
             conn.execute(
                 "INSERT INTO bundles (tenant, name, revision, created_at) VALUES (?, ?, 0, ?)",
                 (tenant, name, _now()),
@@ -578,9 +564,7 @@ class LyrebirdService:
             )
             return self._require_bundle(conn, tenant, bundle_name)
 
-    def delete_pin(
-        self, tenant: str, bundle_name: str, skill_name: str
-    ) -> dict[str, Any]:
+    def delete_pin(self, tenant: str, bundle_name: str, skill_name: str) -> dict[str, Any]:
         validate_tenant(tenant)
         with self.store.connect() as conn:
             self._require_bundle(conn, tenant, bundle_name)
@@ -603,9 +587,7 @@ class LyrebirdService:
 
     # ------------------------------------------------------------------ resolve
 
-    def _resolve_selector(
-        self, conn: sqlite3.Connection, parsed: ParsedSelector
-    ) -> dict[str, Any]:
+    def _resolve_selector(self, conn: sqlite3.Connection, parsed: ParsedSelector) -> dict[str, Any]:
         skill_id = f"{parsed.tenant}/{parsed.name}"
         self._require_skill(conn, parsed.tenant, parsed.name)
         target = parsed.target
@@ -657,16 +639,17 @@ class LyrebirdService:
     ) -> dict[str, Any]:
         validate_tenant(tenant)
         if bundle is not None and selectors is not None:
-            raise LyrebirdError(
-                "invalid_request", "pass either bundle or selectors, not both", 422
-            )
+            raise LyrebirdError("invalid_request", "pass either bundle or selectors, not both", 422)
         bundle_obj: dict[str, Any] | None = None
         entries: list[dict[str, Any]] = []
         with self.store.connect() as conn:
             if bundle is not None:
                 validate_bundle_name(bundle)
                 resolved_bundle = self._require_bundle(conn, tenant, bundle)
-                bundle_obj = {"name": resolved_bundle["name"], "revision": resolved_bundle["revision"]}
+                bundle_obj = {
+                    "name": resolved_bundle["name"],
+                    "revision": resolved_bundle["revision"],
+                }
                 for pin in resolved_bundle["pins"]:
                     row = self._version_row(
                         conn, tenant, pin["id"].split("/", 1)[1], pin["version"]
@@ -681,7 +664,8 @@ class LyrebirdService:
                     if row["digest"] != pin["digest"]:
                         raise LyrebirdError(
                             "digest_mismatch",
-                            f"pin digest for {pin['id']}@{pin['version']} does not match stored content",
+                            f"pin digest for {pin['id']}@{pin['version']} does not match "
+                            "stored content",
                             409,
                             {"pin": pin, "actual": row["digest"]},
                         )

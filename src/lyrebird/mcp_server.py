@@ -108,9 +108,7 @@ def build_server(client: Client, tenant: str) -> MCPServer:
             "references/guide.md). Text is returned as utf-8, binary as base64."
         ),
     )
-    def read_skill_file(
-        skill: str, path: str, version: str | None = None
-    ) -> dict[str, Any]:
+    def read_skill_file(skill: str, path: str, version: str | None = None) -> dict[str, Any]:
         try:
             return _read_skill_file(skill, path, version)
         except LyrebirdError as exc:

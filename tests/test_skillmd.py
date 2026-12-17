@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import pytest
+from conftest import make_skill_md
 
 from lyrebird.skillmd import parse_frontmatter
-from conftest import make_skill_md
 
 
 def test_minimal_valid() -> None:
     fm = parse_frontmatter(make_skill_md("pdf-redlines"))
     assert fm["name"] == "pdf-redlines"
-    assert fm["description"] == "Handle pdf-redlines tasks. Use when the user asks about pdf-redlines."
+    assert (
+        fm["description"] == "Handle pdf-redlines tasks. Use when the user asks about pdf-redlines."
+    )
     assert set(fm) == {"name", "description"}
 
 
@@ -62,7 +64,10 @@ def test_missing_frontmatter_and_unclosed() -> None:
         ("---\nname: ok\ndescription: ''\n---\n", "description"),
         ("---\nname: ok\ndescription: ok\nunknown: x\n---\n", "unknown"),
         ("---\nname: ok\ndescription: ok\nmetadata:\n  n: 1\n---\n", "metadata"),
-        ("---\nname: ok\ndescription: ok\ncompatibility: " + "x" * 501 + "\n---\n", "compatibility"),
+        (
+            "---\nname: ok\ndescription: ok\ncompatibility: " + "x" * 501 + "\n---\n",
+            "compatibility",
+        ),
         ("---\nname: ok\ndescription: " + "x" * 1025 + "\n---\n", "description"),
         ("---\nname: ok\ndescription: ok\nlicense: 3\n---\n", "license"),
     ],
