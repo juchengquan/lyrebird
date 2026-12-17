@@ -24,7 +24,7 @@ Claude Code (user scope, available in all projects):
 
 ```bash
 claude mcp add --transport stdio --scope user lyre -- \
-  /Users/blackmount8/_repository/lyrebird/.venv/bin/lyre mcp
+  "$HOME/_repository/lyrebird/.venv/bin/lyre" mcp
 # remove with: claude mcp remove lyre -s user
 ```
 
@@ -104,7 +104,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 async def main():
     params = StdioServerParameters(
-        command="/Users/blackmount8/_repository/lyrebird/.venv/bin/lyre",
+        command="/absolute/path/to/lyre",
         args=["mcp"],
     )
     async with stdio_client(params) as (read, write):
