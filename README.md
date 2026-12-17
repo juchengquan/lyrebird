@@ -193,5 +193,9 @@ uv run pytest
   `mcp_server.py`, `launchd.py`, `cli.py`); tests in `tests/`.
 - Dependencies: FastAPI, uvicorn, pydantic v2, PyYAML, `mcp>=2.3,<3` (official
   SDK `MCPServer`), plus stdlib `sqlite3`/`tomllib`.
+- Cross-framework asset smoke (needs Kingfisher's venv with deepagents):
+  `uv run python scripts/cross_framework_smoke.py --bundle dev-skills` fetches
+  archive assets over HTTP and verifies Kingfisher's deepagents skill registry
+  loads them. See [docs/manual.md](docs/manual.md).
 - Known name note: PyPI/npm `lyrebird`, `lyre`, `lyrebird-cli` are taken;
   publication names will be chosen if/when the project is released.
